@@ -29,6 +29,8 @@ pub struct PlatformConfig {
     pub(crate) packet_information: bool,
     /// root privileges required or not
     pub(crate) ensure_root_privileges: bool,
+    /// Include the virtio-net header on packets read from and written to the TUN fd.
+    pub(crate) vnet_hdr: bool,
 }
 
 /// `packet_information` is default to be `false` and `ensure_root_privileges` is default to be `true`.
@@ -37,6 +39,7 @@ impl Default for PlatformConfig {
         PlatformConfig {
             packet_information: false,
             ensure_root_privileges: true,
+            vnet_hdr: false,
         }
     }
 }
@@ -59,6 +62,12 @@ impl PlatformConfig {
     /// since some operations need it such as assigning IP/netmask/destination etc.
     pub fn ensure_root_privileges(&mut self, value: bool) -> &mut Self {
         self.ensure_root_privileges = value;
+        self
+    }
+
+    /// Enable or disable Linux `IFF_VNET_HDR` framing.
+    pub fn vnet_hdr(&mut self, value: bool) -> &mut Self {
+        self.vnet_hdr = value;
         self
     }
 }

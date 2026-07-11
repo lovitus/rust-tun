@@ -14,7 +14,7 @@
 
 use libc::{
     self, c_char, c_short, ifreq, AF_INET, IFF_MULTI_QUEUE, IFF_NO_PI, IFF_RUNNING, IFF_TAP,
-    IFF_TUN, IFF_UP, IFNAMSIZ, O_RDWR, SOCK_DGRAM,
+    IFF_TUN, IFF_UP, IFF_VNET_HDR, IFNAMSIZ, O_RDWR, SOCK_DGRAM,
 };
 use std::{
     ffi::{CStr, CString},
@@ -96,8 +96,10 @@ impl Device {
             let iff_no_pi = IFF_NO_PI as c_short;
             let iff_multi_queue = IFF_MULTI_QUEUE as c_short;
             let packet_information = config.platform_config.packet_information;
+            let vnet_hdr = config.platform_config.vnet_hdr;
             req.ifr_ifru.ifru_flags = device_type
                 | if packet_information { 0 } else { iff_no_pi }
+                | if vnet_hdr { IFF_VNET_HDR as c_short } else { 0 }
                 | if queues_num > 1 { iff_multi_queue } else { 0 };
 
             let tun_fd = {
@@ -185,6 +187,15 @@ impl Device {
     /// Set non-blocking mode
     pub fn set_nonblock(&self) -> io::Result<()> {
         self.tun.set_nonblock()
+    }
+
+    /// Configure Linux TUN checksum and segmentation offloads.
+    pub fn set_offload(&self, flags: u32) -> io::Result<()> {
+        unsafe {
+            tunsetoffload(self.as_raw_fd(), flags as libc::c_ulong)
+                .map(|_| ())
+                .map_err(io::Error::from)
+        }
     }
 
     /// Recv a packet from tun device
