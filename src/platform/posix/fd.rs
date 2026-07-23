@@ -16,6 +16,21 @@ use crate::error::{Error, Result};
 use libc::{self, F_GETFL, F_SETFL, O_NONBLOCK, fcntl};
 use std::os::unix::io::{AsRawFd, IntoRawFd, RawFd};
 
+fn normalize_write_error(error: std::io::Error) -> std::io::Error {
+    normalize_write_error_for_platform(error, cfg!(target_os = "macos"))
+}
+
+fn normalize_write_error_for_platform(error: std::io::Error, macos: bool) -> std::io::Error {
+    // Darwin reports temporary AF_UNIX datagram send-buffer exhaustion as
+    // ENOBUFS instead of EWOULDBLOCK. AsyncFd only clears writable readiness
+    // and waits for the next kernel event when it observes WouldBlock.
+    if macos && error.raw_os_error() == Some(libc::ENOBUFS) {
+        std::io::ErrorKind::WouldBlock.into()
+    } else {
+        error
+    }
+}
+
 /// POSIX file descriptor support for `io` traits.
 pub(crate) struct Fd {
     pub(crate) inner: RawFd,
@@ -75,7 +90,7 @@ impl Fd {
         let fd = self.as_raw_fd();
         let amount = unsafe { libc::write(fd, buf.as_ptr() as *const _, buf.len()) };
         if amount < 0 {
-            return Err(std::io::Error::last_os_error());
+            return Err(normalize_write_error(std::io::Error::last_os_error()));
         }
         Ok(amount as usize)
     }
@@ -94,9 +109,38 @@ impl Fd {
             )
         };
         if amount < 0 {
-            return Err(std::io::Error::last_os_error());
+            return Err(normalize_write_error(std::io::Error::last_os_error()));
         }
         Ok(amount as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darwin_enobufs_is_treated_as_transient_writability() {
+        let error = normalize_write_error_for_platform(
+            std::io::Error::from_raw_os_error(libc::ENOBUFS),
+            true,
+        );
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn other_write_errors_and_platforms_are_preserved() {
+        let non_darwin = normalize_write_error_for_platform(
+            std::io::Error::from_raw_os_error(libc::ENOBUFS),
+            false,
+        );
+        assert_eq!(non_darwin.raw_os_error(), Some(libc::ENOBUFS));
+
+        let darwin_permanent = normalize_write_error_for_platform(
+            std::io::Error::from_raw_os_error(libc::EPIPE),
+            true,
+        );
+        assert_eq!(darwin_permanent.raw_os_error(), Some(libc::EPIPE));
     }
 }
 
